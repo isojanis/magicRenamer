@@ -25,8 +25,8 @@ dirs = "7"
 regex = "1"
 reqwest = { version = "0.12", features = ["json"] }
 pdf-extract = "0.12.1"
-office_oxide = "=0.1.13"
-zip = { version = "=8.6.0", default-features = false, features = ["deflate"] }
+office_oxide = "0.1"
+zip = { version = "9", default-features = false, features = ["deflate"] }
 tokio = { version = "1", default-features = false, features = ["rt-multi-thread", "macros", "sync", "time", "net", "io-util"] }
 walkdir = "2.5"
 sha2 = "0.10"
