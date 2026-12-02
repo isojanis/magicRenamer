@@ -1,10 +1,65 @@
-use chrono::Utc;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::fs;
 use std::io::Write;
 use std::path::Path;
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::{SystemTime, UNIX_EPOCH};
+
+#[derive(Clone, Copy)]
+struct UtcTimestamp {
+    year: i32,
+    month: u8,
+    day: u8,
+    hour: u8,
+    minute: u8,
+    second: u8,
+}
+
+impl UtcTimestamp {
+    /// Converts a `SystemTime` into UTC calendar fields using Howard Hinnant's civil-from-days algorithm.
+    fn from_system_time(time: SystemTime) -> Self {
+        let secs = time.duration_since(UNIX_EPOCH).unwrap_or_default().as_secs();
+        let days = (secs / 86_400) as i64;
+        let day_secs = (secs % 86_400) as u32;
+        let z = days + 719_468;
+        let era = z.div_euclid(146_097);
+        let doe = z.rem_euclid(146_097);
+        let yoe = (doe - doe / 1_460 + doe / 36_524 - doe / 146_096) / 365;
+        let y = yoe + era * 400;
+        let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+        let mp = (5 * doy + 2) / 153;
+        let d = doy - (153 * mp + 2) / 5 + 1;
+        let m = if mp < 10 { mp + 3 } else { mp - 9 };
+        let year = (y + i64::from(m <= 2)) as i32;
+        Self {
+            year,
+            month: m as u8,
+            day: d as u8,
+            hour: (day_secs / 3_600) as u8,
+            minute: ((day_secs % 3_600) / 60) as u8,
+            second: (day_secs % 60) as u8,
+        }
+    }
+
+    fn now() -> Self {
+        Self::from_system_time(SystemTime::now())
+    }
+
+    fn manifest_filename(self) -> String {
+        format!(
+            "rename_history_{:04}{:02}{:02}_{:02}{:02}.json",
+            self.year, self.month, self.day, self.hour, self.minute
+        )
+    }
+
+    fn to_rfc3339(self) -> String {
+        format!(
+            "{:04}-{:02}-{:02}T{:02}:{:02}:{:02}Z",
+            self.year, self.month, self.day, self.hour, self.minute, self.second
+        )
+    }
+}
 
 fn validate_rename_destination(source: &Path, destination: &Path) -> Result<(), String> {
     let source_parent = source.parent().unwrap_or_else(|| Path::new("."));
@@ -162,10 +217,14 @@ fn write_manifest_atomically(path: &Path, bytes: &[u8]) -> Result<(), String> {
     let mut temp = None;
     for _ in 0..16 {
         let nonce = MANIFEST_TEMP_COUNTER.fetch_add(1, Ordering::Relaxed);
+        let nanos = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_nanos();
         let candidate = parent.join(format!(
             ".rename_history_{}-{}-{}.tmp",
             std::process::id(),
-            Utc::now().timestamp_nanos_opt().unwrap_or_default(),
+            nanos,
             nonce
         ));
         match fs::OpenOptions::new().write(true).create_new(true).open(&candidate) {
@@ -195,8 +254,8 @@ fn write_manifest_atomically(path: &Path, bytes: &[u8]) -> Result<(), String> {
 }
 
 fn update_or_create_manifest_locked(dir: &Path, mapping: RenameMapping) -> Result<(), String> {
-    let now = Utc::now();
-    let target = dir.join(format!("rename_history_{}.json", now.format("%Y%m%d_%H%M")));
+    let now = UtcTimestamp::now();
+    let target = dir.join(now.manifest_filename());
     let mut manifest = match fs::symlink_metadata(&target) {
         Ok(metadata) => {
             if !metadata.file_type().is_file() {
@@ -288,7 +347,7 @@ pub(crate) async fn rename_file(old_path: String, new_path: String) -> Result<St
         current_name,
         original_name,
         sha256,
-        renamed_at: Utc::now().to_rfc3339(),
+        renamed_at: UtcTimestamp::now().to_rfc3339(),
     };
     if let Err(manifest_error) = update_or_create_manifest_locked(parent, mapping) {
         if let Err(rollback_error) = move_file_no_replace(&final_destination, source) {

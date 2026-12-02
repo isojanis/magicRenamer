@@ -113,7 +113,7 @@ async fn rename_rolls_back_when_manifest_cannot_be_written() {
     let source = folder.join("draft.txt");
     let destination = folder.join("renamed.txt");
     fs::write(&source, "keep original bytes").unwrap();
-    let manifest_dir = folder.join(format!("rename_history_{}.json", Utc::now().format("%Y%m%d_%H%M")));
+    let manifest_dir = folder.join(UtcTimestamp::now().manifest_filename());
     fs::create_dir(&manifest_dir).unwrap();
 
     let error = rename_file(
@@ -139,7 +139,7 @@ fn manifest_write_failure_is_reported() {
             current_name: "renamed.txt".into(),
             original_name: "original.txt".into(),
             sha256: "hash".into(),
-            renamed_at: Utc::now().to_rfc3339(),
+            renamed_at: UtcTimestamp::now().to_rfc3339(),
         },
     )
     .unwrap_err();
@@ -178,10 +178,7 @@ async fn malformed_manifest_is_preserved_and_rename_is_rolled_back() {
     let folder = unique_temp_dir("corrupt-manifest");
     let source = folder.join("draft.txt");
     let destination = folder.join("report.txt");
-    let manifest = folder.join(format!(
-        "rename_history_{}.json",
-        Utc::now().format("%Y%m%d_%H%M")
-    ));
+    let manifest = folder.join(UtcTimestamp::now().manifest_filename());
     fs::write(&source, "preserve document").unwrap();
     fs::write(&manifest, "{bad json").unwrap();
 
@@ -406,4 +403,21 @@ async fn windows_ads_tracks_original_name_and_preserves_document_bytes() {
     assert_eq!(fs::read(&source).unwrap(), b"unchanged document bytes");
     assert_eq!(get_xattr_original_name(&source), None);
     remove_temp_dir(&folder);
+}
+
+#[test]
+fn utc_timestamp_formats_known_dates_without_chrono() {
+    use std::time::Duration;
+
+    let epoch = UtcTimestamp::from_system_time(UNIX_EPOCH);
+    assert_eq!(epoch.manifest_filename(), "rename_history_19700101_0000.json");
+    assert_eq!(epoch.to_rfc3339(), "1970-01-01T00:00:00Z");
+
+    let leap_day = UtcTimestamp::from_system_time(UNIX_EPOCH + Duration::from_secs(1_709_251_199));
+    assert_eq!(leap_day.manifest_filename(), "rename_history_20240229_2359.json");
+    assert_eq!(leap_day.to_rfc3339(), "2024-02-29T23:59:59Z");
+
+    let sample = UtcTimestamp::from_system_time(UNIX_EPOCH + Duration::from_secs(1_796_230_019));
+    assert_eq!(sample.manifest_filename(), "rename_history_20261202_1646.json");
+    assert_eq!(sample.to_rfc3339(), "2026-12-02T16:46:59Z");
 }
